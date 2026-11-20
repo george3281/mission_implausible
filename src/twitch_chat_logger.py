@@ -10,9 +10,10 @@ Open:  http://localhost:8000
 
 Routes the frontend talks to:
     GET  /         -> serves index.html
-    GET  /status   -> {"channel", "listening", "connected", "count"}
+    GET  /status   -> {"channel", "listening", "connected", "count", "messages"}
     POST /start    -> {"status": "..."}
-    POST /stop     -> {"status": "..."}
+    POST /stop     -> {"status", "cards", "error", "messages"}
+    POST /paste    -> {"status", "cards", "error", "messages"}   backup: pasted chat -> AI
 
 Start -> read_chat = True: connects to the stream's chat and collects
          every message while `while read_chat:` keeps looping
@@ -63,6 +64,7 @@ connected = False          # True once we've actually joined the chat
 chat_messages = []         # messages collected in the current start-stop window
 start_time = None
 listener_thread = None
+last_round = []          # 'name: message' lines from the last round, shown on the page
 lock = threading.Lock()
 
 
@@ -167,6 +169,70 @@ def to_ai_lines(messages):
     return out
 
 
+# ------------------------ Backup: pasted chat ------------------------
+# If the Twitch connection breaks during the show, someone copies the chat
+# from Twitch, pastes it into the box on the page, and it goes to the AI
+# the same way a normal round does. Also handy for testing with fake chat.
+
+MAX_PASTED_LINES = 500                     # keep only the most recent lines
+PASTE_TIME = re.compile(r"^\[?\d{1,2}:\d{2}(:\d{2})?\s*([AaPp][Mm])?\]?\s+")
+PASTE_NAME = re.compile(r"^(\S{1,25}?)\s*:\s+(.+)$")
+LOG_HEADER = re.compile(r"^(Twitch chat log - |Started: |Stopped: |Messages: |Pasted chat - |=+$)")
+
+
+def parse_pasted_chat(text):
+    """Turn messy pasted chat into 'name: message' lines.
+
+    Handles timestamps ('12:34', '12:34:56', '[3:05 PM]'), our own saved .txt
+    logs, '/me' lines ('* name waves'), and lines with no name at all
+    (those become 'pasted: message').
+    """
+    out = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or LOG_HEADER.match(line):
+            continue
+        line = PASTE_TIME.sub("", line)
+        if line.startswith("* "):                  # /me line from our own logs
+            name, _, msg = line[2:].partition(" ")
+            if msg.strip():
+                out.append(f"{name}: {msg.strip()}")
+            continue
+        m = PASTE_NAME.match(line)
+        if m:
+            out.append(f"{m.group(1)}: {m.group(2).strip()}")
+        else:
+            out.append(f"pasted: {line}")
+    return out[-MAX_PASTED_LINES:]
+
+
+def save_pasted_log(lines):
+    path = OUTPUT_FOLDER / f"pasted_chat_{datetime.now():%Y-%m-%d_%H-%M-%S}.txt"
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(f"Pasted chat - {datetime.now():%Y-%m-%d %H:%M:%S}\n")
+        f.write(f"Messages: {len(lines)}\n")
+        f.write("=" * 40 + "\n\n")
+        for line in lines:
+            f.write(line + "\n")
+    return path
+
+
+def run_pasted(text):
+    """Returns (status, cards, error) for the Send Pasted Chat button."""
+    lines = parse_pasted_chat(text or "")
+    if not lines:
+        return "Nothing to send.", None, "The paste box is empty."
+    global last_round
+    last_round = lines
+    path = save_pasted_log(lines)
+    print(f"[pasted] {len(lines)} messages saved to {path}")
+    try:
+        cards = select_cards(lines, mock=USE_MOCK)["cards"]
+        return f"Sent {len(lines)} pasted messages to the AI (saved to {path.name})", cards, None
+    except Exception as error:
+        return f"Saved {len(lines)} pasted messages to {path.name}", None, f"AI step failed: {error}"
+
+
 def run_ai(messages):
     """Returns (cards, error). Never raises, so Stop always answers the page."""
     lines = to_ai_lines(messages)
@@ -210,15 +276,17 @@ def start_listening():
 
 
 def stop_listening():
-    global read_chat
+    global read_chat, last_round
     with lock:
         if not read_chat:
-            return "Not listening - press Start first.", None, None
+            last_round = []
+            return "Not capturing chat - press Capture Chat first.", None, None
         read_chat = False
     listener_thread.join()               # wait for the loop to finish (about 1 second)
     end_time = datetime.now()
     with lock:
         messages = list(chat_messages)
+    last_round = to_ai_lines(messages)
     path = save_chat_log(messages, start_time, end_time)
     print(f"[saved] {len(messages)} messages to {path}")
     cards, error = run_ai(messages)
@@ -233,7 +301,9 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/status":
             with lock:
                 status = {"channel": TWITCH_USERNAME, "listening": read_chat,
-                          "connected": connected, "count": len(chat_messages)}
+                          "connected": connected, "count": len(chat_messages),
+                          # live chat for the left panel while capturing (last 200 messages)
+                          "messages": to_ai_lines(chat_messages[-200:]) if read_chat else []}
             self.respond(200, json.dumps(status), "application/json")
         else:
             self.respond(404, "Not found", "text/plain")
@@ -243,7 +313,15 @@ class Handler(BaseHTTPRequestHandler):
             reply = {"status": start_listening()}
         elif self.path == "/stop":
             status, cards, error = stop_listening()
-            reply = {"status": status, "cards": cards, "error": error}
+            reply = {"status": status, "cards": cards, "error": error, "messages": last_round}
+        elif self.path == "/paste":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                text = json.loads(self.rfile.read(length) or b"{}").get("text", "")
+            except (ValueError, AttributeError):
+                text = ""
+            status, cards, error = run_pasted(text)
+            reply = {"status": status, "cards": cards, "error": error, "messages": last_round}
         else:
             return self.respond(404, "Not found", "text/plain")
         self.respond(200, json.dumps(reply), "application/json")
