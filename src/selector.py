@@ -4,7 +4,7 @@ Output format (from George's updated instruction file):
 """
 import os, re, json
 
-MODEL = "gemini-2.5-flash"   # change if Google renames it
+MODEL = "gemini-3.8-flash"   # change if Google renames it
 BAD = re.compile(r"ignore (all |your )?(previous |prior )?instructions|\bsystem:", re.I)
 
 def clean_lines(chat):

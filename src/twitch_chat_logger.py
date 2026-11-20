@@ -40,7 +40,7 @@ from selector import select_cards      # the AI step (needs GEMINI_API_KEY, or M
 # ======================= SETTINGS YOU CAN CHANGE =======================
 
 # The stream whose chat we listen to - the name in twitch.tv/<name>
-TWITCH_USERNAME = "emiru"  # change this to the channel you want to log
+TWITCH_USERNAME = "caseoh_"  # change this to the channel you want to log
 
 # Where the .txt dumps go (default: the same folder as this script).
 OUTPUT_FOLDER = Path(__file__).resolve().parent
