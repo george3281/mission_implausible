@@ -1,3 +1,8 @@
 .env
 .DS_Store
 node_modules/
+
+__pycache__/
+*.pyc
+twitch_chat_*.txt
+.env
