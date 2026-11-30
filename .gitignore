@@ -6,3 +6,5 @@ __pycache__/
 *.pyc
 twitch_chat_*.txt
 .env
+REQUIREMENTS.md
+TODO.md
