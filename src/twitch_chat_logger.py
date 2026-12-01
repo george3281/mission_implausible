@@ -10,7 +10,7 @@ Open:  http://localhost:8000
 
 Routes the frontend talks to:
     GET  /         -> serves index.html
-    GET  /status   -> {"channel", "listening", "connected", "count", "messages"}
+    GET  /status   -> {"channel", "listening", "connected", "count", "test_mode", "messages"}
     POST /start    -> {"status": "..."}
     POST /stop     -> {"status", "cards", "error", "messages"}
     POST /paste    -> {"status", "cards", "error", "messages"}   backup: pasted chat -> AI
@@ -302,6 +302,7 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 status = {"channel": TWITCH_USERNAME, "listening": read_chat,
                           "connected": connected, "count": len(chat_messages),
+                          "test_mode": USE_MOCK,   # page shows a "fake AI" banner when True
                           # live chat for the left panel while capturing (last 200 messages)
                           "messages": to_ai_lines(chat_messages[-200:]) if read_chat else []}
             self.respond(200, json.dumps(status), "application/json")

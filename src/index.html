@@ -2,159 +2,273 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>Twitch Chat Logger</title>
+<title>Mission: Implausible - HQ Chat Console</title>
 <style>
-  body { font-family: system-ui, sans-serif; max-width: 1040px; margin: 40px auto; padding: 0 20px; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; margin: 0; background: #f6f7f9; color: #1d1d1f; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 28px 20px 60px; }
 
-  /* Two columns: chat messages on the left, controls + cards on the right */
-  #layout { display: grid; grid-template-columns: 340px 1fr; gap: 32px; align-items: start; }
-  @media (max-width: 800px) { #layout { grid-template-columns: 1fr; } }
+  /* Header */
+  header h1 { margin: 0; font-size: 26px; }
+  header p { margin: 4px 0 0; color: #555; font-size: 15px; }
 
-  /* Left panel: the real chat messages each card came from */
-  #intel { background: #f4f5f7; border-radius: 10px; padding: 16px; position: sticky; top: 20px; }
-  #intel h3 { margin: 0 0 2px; font-size: 18px; }
-  #intel .sub { margin: 0 0 14px; color: #777; font-size: 13px; }
-  #intelList { max-height: 70vh; overflow-y: auto; }
-  .intel-empty { color: #999; font-size: 14px; }
-  .msg { background: white; border-radius: 8px; padding: 8px 10px; margin: 6px 0; font-size: 15px; line-height: 1.35; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  /* Test mode banner */
+  #testBanner { display: none; margin-top: 14px; padding: 10px 14px; border-radius: 8px;
+                background: #fff4d6; border: 1px solid #f0d27a; color: #6b5200; font-size: 14px; }
+
+  /* How it works: 3 steps, the current one is highlighted */
+  #steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 20px 0 24px; }
+  .step { background: white; border: 2px solid #e3e5e8; border-radius: 10px; padding: 12px 14px; }
+  .step .n { display: inline-flex; width: 24px; height: 24px; border-radius: 50%; background: #c9ccd1; color: white;
+             font-weight: 700; font-size: 13px; align-items: center; justify-content: center; margin-right: 6px; }
+  .step b { font-size: 15px; }
+  .step p { margin: 6px 0 0; color: #666; font-size: 13px; line-height: 1.35; }
+  .step.active { border-color: #2e7d32; }
+  .step.active .n { background: #2e7d32; }
+  @media (max-width: 760px) { #steps { grid-template-columns: 1fr; } }
+
+  /* Two columns: chat on the left, controls + cards on the right */
+  #layout { display: grid; grid-template-columns: 340px 1fr; gap: 24px; align-items: start; }
+  @media (max-width: 860px) { #layout { grid-template-columns: 1fr; } }
+  .panel { background: white; border: 1px solid #e3e5e8; border-radius: 12px; padding: 18px; }
+  .panel h2 { margin: 0; font-size: 18px; }
+  .panel .help { margin: 4px 0 14px; color: #666; font-size: 13px; line-height: 1.4; }
+
+  /* Left: audience chat */
+  #chatPanel { position: sticky; top: 16px; }
+  #chatHead { display: flex; align-items: center; justify-content: space-between; }
+  #live { display: none; font-size: 12px; font-weight: 700; color: #c62828; }
+  #live::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+                  background: #c62828; margin-right: 5px; animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity: .2; } }
+  #chatCount { font-size: 12px; color: #888; margin: -8px 0 10px; }
+  #chatList { max-height: 65vh; overflow-y: auto; }
+  .empty { color: #999; font-size: 14px; line-height: 1.4; }
+  .msg { background: #f4f5f7; border-radius: 8px; padding: 8px 10px; margin: 6px 0; font-size: 15px; line-height: 1.35; }
   .msg b { color: #6441a5; margin-right: 4px; }   /* Twitch purple for usernames */
 
-  /* Right side */
-  button { font-size: 17px; padding: 10px 22px; margin: 0 10px 8px 0; cursor: pointer; }
-  #start { background: #2e7d32; color: white; border: none; border-radius: 6px; }
-  #stop  { background: #c62828; color: white; border: none; border-radius: 6px; }
-  #status { margin: 16px 0 4px; color: #555; }
-  #count  { margin: 0 0 16px; color: #888; font-size: 14px; }
-  .card { border: 1px solid #ccc; border-radius: 8px; padding: 12px 14px; margin: 10px 0; font-size: 20px; display: flex; gap: 12px; }
-  .card .num { flex: none; width: 28px; height: 28px; border-radius: 50%; background: #333; color: white;
-               font-size: 15px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
-  .card small { display: block; margin-top: 6px; color: #777; font-size: 13px; }
-  #error { color: #c62828; margin-top: 12px; }
+  /* Right: status + buttons */
+  #statusRow { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+  #pill { font-size: 13px; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: #e3e5e8; color: #444; }
+  #pill.capturing { background: #fde2e2; color: #c62828; }
+  #pill.thinking  { background: #e3ecfd; color: #1a56c4; }
+  #pill.done      { background: #def3df; color: #2e7d32; }
+  #pill.error     { background: #fde2e2; color: #c62828; }
+  #hint { font-size: 15px; color: #333; margin: 0 0 14px; line-height: 1.4; }
+  button { font-size: 16px; padding: 11px 20px; border: none; border-radius: 8px; cursor: pointer; margin: 0 8px 8px 0; }
+  button:disabled { background: #d5d8dc !important; color: #6b7076 !important; cursor: not-allowed; }
+  #start { background: #2e7d32; color: white; }
+  #stop  { background: #c62828; color: white; }
+  #detail { font-size: 12px; color: #888; margin: 4px 0 0; min-height: 16px; }
+  #error { display: none; margin-top: 12px; padding: 10px 14px; border-radius: 8px;
+           background: #fde2e2; color: #8e1c1c; font-size: 14px; line-height: 1.4; }
 
-  #backup { margin-top: 40px; padding-top: 16px; border-top: 1px dashed #bbb; }
-  #backup h3 { margin: 0 0 4px; font-size: 16px; }
-  #backup p { margin: 0 0 8px; color: #777; font-size: 13px; }
-  #pasteBox { width: 100%; height: 140px; box-sizing: border-box; font-family: monospace; font-size: 13px; }
-  #pasteBtn { background: #555; color: white; border: none; border-radius: 6px; font-size: 15px; padding: 8px 18px; margin-top: 8px; }
+  /* Cards */
+  #cardsPanel { margin-top: 20px; }
+  .card { display: flex; gap: 12px; border: 1px solid #dcdfe3; border-radius: 10px; padding: 14px; margin: 10px 0; }
+  .card .num { flex: none; width: 30px; height: 30px; border-radius: 50%; background: #1d1d1f; color: white;
+               font-weight: 700; display: flex; align-items: center; justify-content: center; }
+  .card .text { font-size: 20px; line-height: 1.35; }
+  .card small { display: block; margin-top: 6px; color: #777; font-size: 13px; }
+  .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid #1a56c4; border-right-color: transparent;
+             border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -2px; margin-right: 6px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Backup */
+  #backup { margin-top: 20px; }
+  #backup summary { cursor: pointer; font-weight: 700; font-size: 15px; }
+  #backup ol { margin: 10px 0; padding-left: 20px; color: #555; font-size: 14px; line-height: 1.5; }
+  #pasteBox { width: 100%; height: 130px; font-family: monospace; font-size: 13px; padding: 8px; border-radius: 6px; border: 1px solid #ccc; }
+  #pasteBtn { background: #444; color: white; font-size: 15px; margin-top: 8px; }
 </style>
 </head>
 <body>
-<div id="layout">
+<div class="wrap">
 
-  <!-- LEFT: the chat messages the AI used for each card -->
-  <aside id="intel">
-    <h3>Intel from chat</h3>
-    <p class="sub" id="intelSub">Everything the online audience said this round</p>
-    <div id="intelList"><p class="intel-empty">Chat will show up here once you capture or paste it.</p></div>
-  </aside>
+  <header>
+    <h1>Mission: Implausible - HQ Chat Console</h1>
+    <p>Collect ideas from the online audience's Twitch chat, and let the AI turn the best ones into instructions for the actors.</p>
+    <div id="testBanner"><b>Test mode:</b> the cards come from a fake AI that just copies chat messages. Start the server without MOCK=1 to use the real AI.</div>
+  </header>
 
-  <!-- RIGHT: controls and the 3 cards -->
-  <main>
-    <h2>Twitch Chat Logger</h2>
-    <p>Stream: <b id="channel">...</b></p>
+  <!-- How it works -->
+  <section id="steps">
+    <div class="step" id="step1"><span class="n">1</span><b>Capture chat</b>
+      <p>Press <b>Capture Chat</b> to start collecting messages from <span class="chan">the stream</span>.</p></div>
+    <div class="step" id="step2"><span class="n">2</span><b>Stop and send to the AI</b>
+      <p>When you have enough ideas, press <b>Stop Capturing Chat</b>. The AI picks the 3 best ones.</p></div>
+    <div class="step" id="step3"><span class="n">3</span><b>Give the cards to the actors</b>
+      <p>Read the 3 cards to the actors. Each card shows which chat message it came from.</p></div>
+  </section>
 
-    <button id="start" onclick="send('/start')">Capture Chat</button>
-    <button id="stop" onclick="send('/stop')">Stop Capturing Chat</button>
+  <div id="layout">
 
-    <p id="status">Not capturing chat.</p>
-    <p id="count"></p>
+    <!-- LEFT: audience chat -->
+    <aside class="panel" id="chatPanel">
+      <div id="chatHead"><h2>Audience chat</h2><span id="live">LIVE</span></div>
+      <p class="help">The live Twitch chat from <b class="chan">the stream</b>. While you capture, new messages show up here as people type. This is exactly what the AI reads.</p>
+      <div id="chatCount"></div>
+      <div id="chatList"><p class="empty">No messages yet. Press Capture Chat and messages will show up here as people type.</p></div>
+    </aside>
 
-    <!-- The 3 AI-selected cards appear here -->
-    <div id="cards"></div>
-    <div id="error"></div>
+    <!-- RIGHT: controls and cards -->
+    <main>
+      <section class="panel">
+        <div id="statusRow"><span id="pill">Ready</span></div>
+        <p id="hint" aria-live="polite">Press <b>Capture Chat</b> when the audience starts sending ideas.</p>
 
-    <!-- Backup: if the Twitch connection breaks, paste chat here instead -->
-    <div id="backup">
-      <h3>Backup: paste chat</h3>
-      <p>If the chat connection stops working, copy the chat from Twitch, paste it here, and press Send.</p>
-      <textarea id="pasteBox" placeholder="viewer1: ask everyone what time they got here&#10;viewer2: have the suspects retell their story backwards"></textarea>
-      <button id="pasteBtn" onclick="sendPasted()">Send pasted chat to AI</button>
-    </div>
-  </main>
+        <button id="start" onclick="startCapture()">Capture Chat</button>
+        <button id="stop" onclick="stopCapture()" disabled>Stop Capturing Chat</button>
 
+        <p id="detail"></p>
+        <div id="error"></div>
+      </section>
+
+      <section class="panel" id="cardsPanel">
+        <h2>Instructions for the actors</h2>
+        <p class="help">The AI picks the 3 best ideas from the chat and rewrites them so an actor can read them out loud.</p>
+        <div id="cards"><p class="empty">No cards yet. They'll show up here after you stop capturing chat.</p></div>
+      </section>
+
+      <!-- Backup: if the Twitch connection breaks, paste chat here instead -->
+      <details class="panel" id="backup">
+        <summary>Twitch chat not working? Use the backup</summary>
+        <ol>
+          <li>Open the Twitch chat and copy the messages (select them, then Ctrl+C).</li>
+          <li>Paste them into the box below. One message per line is best, but messy text is OK.</li>
+          <li>Press <b>Send Pasted Chat to AI</b>. The cards show up above, the same as normal.</li>
+        </ol>
+        <textarea id="pasteBox" placeholder="viewer1: ask everyone what time they got here&#10;viewer2: have the suspects retell their story backwards"></textarea>
+        <button id="pasteBtn" onclick="sendPasted()">Send Pasted Chat to AI</button>
+      </details>
+    </main>
+  </div>
 </div>
 
 <script>
-  // Clear the old round before a new one
+  // ---------- Page state ----------
+  // idle -> capturing -> thinking -> done (or error), then back to capturing for the next round
+  let phase = "idle";
+  let channel = "the stream";
+  let count = 0;
+  let connected = false;
+  let serverDown = false;
+
+  const HINTS = {
+    idle:      () => "Press <b>Capture Chat</b> when the audience starts sending ideas.",
+    capturing: () => connected
+      ? `Collecting chat from <b>${channel}</b>: <b>${count}</b> message${count === 1 ? "" : "s"} so far. Press <b>Stop Capturing Chat</b> when you have enough ideas.`
+      : `Connecting to <b>${channel}</b>...`,
+    thinking:  () => '<span class="spinner"></span>The AI is reading the chat and picking the best ideas. This takes a few seconds.',
+    done:      () => "Done. Read the cards below to the actors. Press <b>Capture Chat</b> to start a new round.",
+    error:     () => "Something went wrong. See the message below, then try again.",
+  };
+  const PILLS = { idle: "Ready", capturing: "Capturing chat", thinking: "AI is working", done: "Cards ready", error: "Problem" };
+  const STEP = { idle: 1, capturing: 2, thinking: 3, done: 3, error: 1 };
+
+  // Redraw the status area, buttons and step highlight for the current phase
+  function render() {
+    const pill = document.getElementById("pill");
+    pill.textContent = PILLS[phase];
+    pill.className = phase;
+    document.getElementById("hint").innerHTML = HINTS[phase]();   // only our own fixed text, never chat
+    const start = document.getElementById("start");
+    start.disabled = phase === "capturing" || phase === "thinking";
+    start.textContent = phase === "capturing" ? "Capturing..." : phase === "thinking" ? "AI is working..." : "Capture Chat";
+    document.getElementById("stop").disabled = phase !== "capturing";
+    document.getElementById("pasteBtn").disabled = phase === "capturing" || phase === "thinking";
+    document.getElementById("live").style.display = phase === "capturing" && connected ? "inline" : "none";
+    for (let i = 1; i <= 3; i++) document.getElementById("step" + i).classList.toggle("active", STEP[phase] === i);
+  }
+
+  function setPhase(p) { phase = p; render(); }
+
+  function showError(text) {
+    const box = document.getElementById("error");
+    box.textContent = text || "";
+    box.style.display = text ? "block" : "none";
+  }
+
+  // Clear the last round before a new one
   function clearRound() {
-    document.getElementById("error").textContent = "";
-    document.getElementById("cards").textContent = "";
+    showError("");
+    document.getElementById("detail").textContent = "";
     showChat([]);
+    showCards(null);
   }
 
-  // Show the server's reply: status line, any error, and the cards
-  function showReply(data) {
-    document.getElementById("status").textContent = data.status;
-    if (data.error) document.getElementById("error").textContent = data.error;
+  // ---------- Talking to the server ----------
+  async function post(path, body) {
+    const opts = { method: "POST" };
+    if (body) { opts.headers = { "Content-Type": "application/json" }; opts.body = JSON.stringify(body); }
+    const res = await fetch(path, opts);
+    return res.json();
+  }
+
+  // Show the server's reply after Stop or Send Pasted Chat
+  function showResult(data) {
+    document.getElementById("detail").textContent = data.status || "";
     if (data.messages) showChat(data.messages);
-    if (data.cards) showCards(data.cards);
+    if (data.cards) { showCards(data.cards); setPhase("done"); }
+    else {
+      showError((data.error || "The AI didn't send back any cards.") +
+                " If Twitch chat isn't coming through, use the backup at the bottom of the page.");
+      document.getElementById("backup").open = true;
+      setPhase("error");
+    }
   }
 
-  // Tell the backend to start or stop capturing, then show its reply
-  async function send(path) {
-    document.getElementById("error").textContent = "";
-    if (path === "/start") clearRound();
-    if (path === "/stop") {
-      clearRound();
-      document.getElementById("status").textContent = "AI is thinking...";
-    }
+  async function startCapture() {
+    clearRound();
+    count = 0; connected = false;
+    setPhase("capturing");
+    shownCount = -1; showChat([]);   // show "Waiting for the first message..."
     try {
-      const res = await fetch(path, { method: "POST" });
-      showReply(await res.json());
+      await post("/start");
     } catch (e) {
-      document.getElementById("status").textContent = "Could not reach the backend.";
+      showError("Can't reach the server. Make sure twitch_chat_logger.py is running, then refresh this page.");
+      setPhase("error");
     }
   }
 
-  // Backup: send whatever is in the paste box to the AI
+  async function stopCapture() {
+    setPhase("thinking");
+    try {
+      showResult(await post("/stop"));
+    } catch (e) {
+      showError("Can't reach the server. Make sure twitch_chat_logger.py is running, then refresh this page.");
+      setPhase("error");
+    }
+  }
+
   async function sendPasted() {
     clearRound();
-    document.getElementById("status").textContent = "AI is thinking...";
+    setPhase("thinking");
     try {
-      const res = await fetch("/paste", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: document.getElementById("pasteBox").value }),
-      });
-      showReply(await res.json());
+      showResult(await post("/paste", { text: document.getElementById("pasteBox").value }));
     } catch (e) {
-      document.getElementById("status").textContent = "Could not reach the backend.";
+      showError("Can't reach the server. Make sure twitch_chat_logger.py is running, then refresh this page.");
+      setPhase("error");
     }
   }
 
-  // The 3 cards, numbered so they match the groups in the left panel.
-  // textContent (not innerHTML) everywhere, so chat text can never inject code into the page.
-  function showCards(cards) {
-    const box = document.getElementById("cards");
-    box.textContent = "";
-    cards.forEach((c, i) => {
-      const div = document.createElement("div");
-      div.className = "card";
-      const num = document.createElement("span");
-      num.className = "num";
-      num.textContent = i + 1;
-      const text = document.createElement("span");
-      text.textContent = c.text;
-      const src = document.createElement("small");
-      src.textContent = c.chat && c.chat.length ? "From chat: " + c.chat[0] : "Written by the AI";
-      text.appendChild(src);
-      div.append(num, text);
-      box.appendChild(div);
-    });
-  }
+  // ---------- Drawing chat and cards ----------
+  // textContent (not innerHTML) for anything from chat, so chat text can never inject code into the page
 
-  // Left panel: every chat message from the round, oldest at the top.
-  // Fills in live while capturing, and keeps scrolling to the newest message.
   let shownCount = -1;
   function showChat(messages) {
+    document.getElementById("chatCount").textContent =
+      messages.length ? `${messages.length} message${messages.length === 1 ? "" : "s"}` : "";
     if (messages.length === shownCount) return;   // nothing new, don't redraw
     shownCount = messages.length;
-    const list = document.getElementById("intelList");
+    const list = document.getElementById("chatList");
     list.textContent = "";
     if (!messages.length) {
       const p = document.createElement("p");
-      p.className = "intel-empty";
-      p.textContent = "Chat will show up here once you capture or paste it.";
+      p.className = "empty";
+      p.textContent = phase === "capturing"
+        ? "Waiting for the first message..."
+        : "No messages yet. Press Capture Chat and messages will show up here as people type.";
       list.appendChild(p);
       return;
     }
@@ -167,21 +281,68 @@
       row.append(name, cut > 0 ? m.slice(cut + 2) : m);
       list.appendChild(row);
     });
-    list.scrollTop = list.scrollHeight;
+    list.scrollTop = list.scrollHeight;   // keep the newest message in view
   }
 
-  // Ask the backend how things are going, once a second
+  function showCards(cards) {
+    const box = document.getElementById("cards");
+    box.textContent = "";
+    if (!cards) {
+      const p = document.createElement("p");
+      p.className = "empty";
+      p.textContent = "No cards yet. They'll show up here after you stop capturing chat.";
+      box.appendChild(p);
+      return;
+    }
+    cards.forEach((c, i) => {
+      const div = document.createElement("div");
+      div.className = "card";
+      const num = document.createElement("span");
+      num.className = "num";
+      num.textContent = i + 1;
+      const text = document.createElement("div");
+      text.className = "text";
+      text.textContent = c.text;
+      const src = document.createElement("small");
+      if (c.chat && c.chat.length) {
+        const cut = c.chat[0].indexOf(": ");
+        src.textContent = cut > 0
+          ? `Idea from ${c.chat[0].slice(0, cut)}: "${c.chat[0].slice(cut + 2)}"`
+          : `From chat: "${c.chat[0]}"`;
+        if (c.chat.length > 1) src.textContent += ` (+${c.chat.length - 1} similar)`;
+      } else {
+        src.textContent = "No chat message fit, so the AI wrote this one.";
+      }
+      text.appendChild(src);
+      div.append(num, text);
+      box.appendChild(div);
+    });
+  }
+
+  // ---------- Live status, once a second ----------
   async function refreshStatus() {
     try {
       const s = await (await fetch("/status")).json();
-      document.getElementById("channel").textContent = "twitch.tv/" + s.channel;
-      if (s.listening) showChat(s.messages || []);
-      document.getElementById("count").textContent = !s.listening ? "" :
-        (s.connected ? "Capturing - " : "Connecting... ") + s.count + " messages so far";
+      if (serverDown) { serverDown = false; showError(""); setPhase("idle"); }
+      channel = "twitch.tv/" + s.channel;
+      document.querySelectorAll(".chan").forEach((el) => (el.textContent = channel));
+      document.getElementById("testBanner").style.display = s.test_mode ? "block" : "none";
+      if (s.listening) {
+        count = s.count; connected = s.connected;
+        if (phase !== "capturing" && phase !== "thinking") setPhase("capturing");
+        else render();
+        showChat(s.messages || []);
+      }
     } catch {
-      document.getElementById("count").textContent = "Backend not running?";
+      if (!serverDown) {
+        serverDown = true;
+        showError("Can't reach the server. Make sure twitch_chat_logger.py is running, then refresh this page.");
+        setPhase("error");
+      }
     }
   }
+
+  render();
   refreshStatus();
   setInterval(refreshStatus, 1000);
 </script>
