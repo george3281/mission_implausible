@@ -75,6 +75,8 @@
 </div>
 
 <script>
+  let waitingForAiJob = null;
+
   // Clear the old round before a new one
   function clearRound() {
     document.getElementById("error").textContent = "";
@@ -88,12 +90,16 @@
     if (data.error) document.getElementById("error").textContent = data.error;
     if (data.messages) showChat(data.messages);
     if (data.cards) showCards(data.cards);
+    if (data.jobId !== undefined && data.jobId !== null) waitingForAiJob = data.jobId;
   }
 
   // Tell the backend to start or stop capturing, then show its reply
   async function send(path) {
     document.getElementById("error").textContent = "";
-    if (path === "/start") clearRound();
+    if (path === "/start") {
+      waitingForAiJob = null;
+      clearRound();
+    }
     if (path === "/stop") {
       clearRound();
       document.getElementById("status").textContent = "AI is thinking...";
@@ -178,6 +184,20 @@
       if (s.listening) showChat(s.messages || []);
       document.getElementById("count").textContent = !s.listening ? "" :
         (s.connected ? "Capturing - " : "Connecting... ") + s.count + " messages so far";
+      if (waitingForAiJob !== null && s.ai_job_id === waitingForAiJob) {
+        if (s.ai_processing) {
+          document.getElementById("status").textContent = "AI is thinking...";
+        } else {
+          waitingForAiJob = null;
+          if (s.ai_cards) {
+            showCards(s.ai_cards);
+            document.getElementById("status").textContent = "Cards are ready.";
+          } else {
+            document.getElementById("error").textContent = s.ai_error || "AI finished without cards.";
+            document.getElementById("status").textContent = "Card generation failed.";
+          }
+        }
+      }
     } catch {
       document.getElementById("count").textContent = "Backend not running?";
     }

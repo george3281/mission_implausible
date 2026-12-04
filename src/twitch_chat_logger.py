@@ -41,7 +41,7 @@ from selector import select_cards      # the AI step (needs GEMINI_API_KEY, or M
 # ======================= SETTINGS YOU CAN CHANGE =======================
 
 # The stream whose chat we listen to - the name in twitch.tv/<name>
-TWITCH_USERNAME = "caseoh_"  # change this to the channel you want to log
+TWITCH_USERNAME = "ohnepixel"  # change this to the channel you want to log
 
 # Where the .txt dumps go (default: the same folder as this script).
 OUTPUT_FOLDER = Path(__file__).resolve().parent
@@ -65,6 +65,10 @@ chat_messages = []         # messages collected in the current start-stop window
 start_time = None
 listener_thread = None
 last_round = []          # 'name: message' lines from the last round, shown on the page
+ai_job_id = 0
+ai_processing = False
+ai_cards = None
+ai_error = None
 lock = threading.Lock()
 
 
@@ -244,6 +248,29 @@ def run_ai(messages):
         return None, f"AI step failed: {error}"
 
 
+def start_ai(messages):
+    """Generate cards in the background so the stop request can return promptly."""
+    global ai_job_id, ai_processing, ai_cards, ai_error
+    with lock:
+        ai_job_id += 1
+        job_id = ai_job_id
+        ai_processing = True
+        ai_cards = None
+        ai_error = None
+
+    def generate():
+        global ai_processing, ai_cards, ai_error
+        cards, error = run_ai(messages)
+        with lock:
+            if ai_job_id == job_id:
+                ai_processing = False
+                ai_cards = cards
+                ai_error = error
+
+    threading.Thread(target=generate, daemon=True).start()
+    return job_id
+
+
 # --------------------------- Start / Stop logic ---------------------------
 
 def save_chat_log(messages, start, end):
@@ -263,6 +290,8 @@ def save_chat_log(messages, start, end):
 def start_listening():
     global read_chat, chat_messages, start_time, listener_thread
     with lock:
+        if ai_processing:
+            return "AI is still generating cards from the previous round. Please wait."
         if read_chat:
             return "Already listening."
         if not TWITCH_USERNAME.strip() or TWITCH_USERNAME == "your_channel_here":
@@ -289,8 +318,8 @@ def stop_listening():
     last_round = to_ai_lines(messages)
     path = save_chat_log(messages, start_time, end_time)
     print(f"[saved] {len(messages)} messages to {path}")
-    cards, error = run_ai(messages)
-    return f"Stopped. Saved {len(messages)} messages to {path.name}", cards, error
+    job_id = start_ai(messages)
+    return f"Stopped. Saved {len(messages)} messages to {path.name}. Generating cards...", None, None, job_id
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -302,6 +331,8 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 status = {"channel": TWITCH_USERNAME, "listening": read_chat,
                           "connected": connected, "count": len(chat_messages),
+                          "ai_job_id": ai_job_id, "ai_processing": ai_processing,
+                          "ai_cards": ai_cards, "ai_error": ai_error,
                           # live chat for the left panel while capturing (last 200 messages)
                           "messages": to_ai_lines(chat_messages[-200:]) if read_chat else []}
             self.respond(200, json.dumps(status), "application/json")
@@ -312,8 +343,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/start":
             reply = {"status": start_listening()}
         elif self.path == "/stop":
-            status, cards, error = stop_listening()
-            reply = {"status": status, "cards": cards, "error": error, "messages": last_round}
+            status, cards, error, job_id = stop_listening()
+            reply = {"status": status, "cards": cards, "error": error,
+                     "jobId": job_id, "messages": last_round}
         elif self.path == "/paste":
             try:
                 length = int(self.headers.get("Content-Length", 0))
