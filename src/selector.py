@@ -174,6 +174,7 @@ def select_cards(chat, transcript="", instructions=None, mock=False, tries=3):
     for name, call, provider_tries in providers:
         result, error = try_provider(call, instructions, chat, transcript, provider_tries)
         if result is not None:
+            print(f"[AI] {name} answered")
             return result
         errors.append(f"{name} failed: {error}")
     raise RuntimeError("; ".join(errors))
