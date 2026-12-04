@@ -8,3 +8,4 @@ twitch_chat_*.txt
 .env
 REQUIREMENTS.md
 TODO.md
+pasted_chat_*.txt
