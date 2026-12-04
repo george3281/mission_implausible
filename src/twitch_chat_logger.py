@@ -10,8 +10,8 @@ Open:  http://localhost:8000
 
 Routes the frontend talks to:
     GET  /         -> serves index.html
-    GET  /status   -> {"channel", "listening", "connected", "count", "test_mode", "messages"}
-    POST /start    -> {"status": "..."}
+    GET  /status   -> channel/listener state, connection error, and recent messages
+    POST /start    -> {"status": "...", "error": null or explanation}
     POST /stop     -> {"status", "cards", "error", "messages"}
     POST /paste    -> {"status", "cards", "error", "messages"}   backup: pasted chat -> AI
 
@@ -20,8 +20,10 @@ Start -> read_chat = True: connects to the stream's chat and collects
 Stop  -> read_chat = False: the loop ends, we disconnect, and every
          message from the start-stop window is dumped into a .txt file
 
-Reads chat anonymously (read-only), so no Twitch account, API keys,
-or ngrok needed. Only the Python standard library (Python 3.7+).
+If TWITCH_OAUTH_TOKEN is set in the project-root .env file, the logger uses
+authenticated Twitch IRC. Without it, it attempts an anonymous connection;
+Twitch may reject anonymous IRC access. TWITCH_CHAT_USERNAME defaults to the
+channel account when using a token.
 """
 
 import json
@@ -36,12 +38,24 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+# Load local settings without overriding environment variables already set.
+env_file = Path(__file__).resolve().parent.parent / ".env"
+if env_file.exists():
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        if "=" in line and not line.lstrip().startswith("#"):
+            key, value = line.split("=", 1)
+            os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
+
 from selector import select_cards      # the AI step (needs GEMINI_API_KEY, or MOCK=1 to test)
 
 # ======================= SETTINGS YOU CAN CHANGE =======================
 
 # The stream whose chat we listen to - the name in twitch.tv/<name>
-TWITCH_USERNAME = "caseoh_"  # change this to the channel you want to log
+TWITCH_USERNAME = "senior_design59"  # change this to the channel you want to log
+TWITCH_CHAT_USERNAME = os.environ.get("TWITCH_CHAT_USERNAME", TWITCH_USERNAME).strip().lower()
+TWITCH_OAUTH_TOKEN = os.environ.get("TWITCH_OAUTH_TOKEN", "").strip()
+if TWITCH_OAUTH_TOKEN.lower().startswith("oauth:"):
+    TWITCH_OAUTH_TOKEN = TWITCH_OAUTH_TOKEN[6:]
 
 # Where the .txt dumps go (default: the same folder as this script).
 OUTPUT_FOLDER = Path(__file__).resolve().parent
@@ -61,6 +75,7 @@ TWITCH_PORT = 6697                 # secure (TLS) chat connection
 
 read_chat = False          # the flag the Start/Stop buttons flip
 connected = False          # True once we've actually joined the chat
+connection_error = None
 chat_messages = []         # messages collected in the current start-stop window
 start_time = None
 listener_thread = None
@@ -103,15 +118,19 @@ def parse_chat_line(line):
 
 def listen_to_twitch_chat():
     """Runs in the background. Keeps reading chat while read_chat is True."""
-    global connected
+    global connected, connection_error, read_chat
     channel = "#" + TWITCH_USERNAME.strip().lower().lstrip("#")
 
     while read_chat:                               # outer loop: (re)connect if dropped
         try:
             sock = connect()
             sock.sendall(b"CAP REQ :twitch.tv/tags twitch.tv/commands\r\n")
-            sock.sendall(b"PASS anonymous\r\n")
-            sock.sendall(f"NICK justinfan{random.randint(10000, 99999)}\r\n".encode())
+            if TWITCH_OAUTH_TOKEN:
+                sock.sendall(f"PASS oauth:{TWITCH_OAUTH_TOKEN}\r\n".encode())
+                sock.sendall(f"NICK {TWITCH_CHAT_USERNAME}\r\n".encode())
+            else:
+                sock.sendall(b"PASS anonymous\r\n")
+                sock.sendall(f"NICK justinfan{random.randint(10000, 99999)}\r\n".encode())
             sock.sendall(f"JOIN {channel}\r\n".encode())
             sock.settimeout(1)                     # wake up every second to check read_chat
             buffer = ""
@@ -130,8 +149,29 @@ def listen_to_twitch_chat():
                     if line.startswith("PING"):    # Twitch checks we're still here
                         sock.sendall(line.replace("PING", "PONG", 1).encode() + b"\r\n")
                     elif " ROOMSTATE " in line and not connected:
-                        connected = True
+                        with lock:
+                            connected = True
+                            connection_error = None
                         print(f"[joined] {channel}")
+                    elif " NOTICE " in line and (
+                        "authentication failed" in line.lower()
+                        or "improperly formatted auth" in line.lower()
+                    ):
+                        with lock:
+                            if TWITCH_OAUTH_TOKEN:
+                                connection_error = (
+                                    "Twitch rejected the OAuth token. Verify it is valid, has chat access "
+                                    "scopes, and belongs to TWITCH_CHAT_USERNAME."
+                                )
+                            else:
+                                connection_error = (
+                                    "Twitch rejected anonymous chat access. Live IRC may require an OAuth "
+                                    "token; use pasted chat or configure a token to capture live messages."
+                                )
+                            connected = False
+                            read_chat = False
+                        print("[connection error] Twitch rejected the chat login")
+                        break
                     elif " RECONNECT" in line:
                         raise ConnectionError("Twitch asked us to reconnect")
                     else:
@@ -144,12 +184,15 @@ def listen_to_twitch_chat():
 
             sock.close()
         except (OSError, ConnectionError) as error:
-            connected = False
+            with lock:
+                connected = False
+                connection_error = f"Could not connect to Twitch: {error}"
             if read_chat:
                 print(f"[disconnected] {error} - retrying in 3s")
                 time.sleep(3)
 
-    connected = False
+    with lock:
+        connected = False
     print("[stopped listening]")
 
 
@@ -261,18 +304,19 @@ def save_chat_log(messages, start, end):
 
 
 def start_listening():
-    global read_chat, chat_messages, start_time, listener_thread
+    global read_chat, chat_messages, start_time, listener_thread, connection_error
     with lock:
         if read_chat:
-            return "Already listening."
+            return "Already listening.", None
         if not TWITCH_USERNAME.strip() or TWITCH_USERNAME == "your_channel_here":
-            return "Set TWITCH_USERNAME at the top of the script first."
+            return "Set TWITCH_USERNAME at the top of the script first.", "Channel is not configured."
         start_time = datetime.now()
         chat_messages = []
+        connection_error = None
         read_chat = True
         listener_thread = threading.Thread(target=listen_to_twitch_chat, daemon=True)
         listener_thread.start()
-    return f"Listening to twitch.tv/{TWITCH_USERNAME} since {start_time:%H:%M:%S}..."
+    return f"Listening to twitch.tv/{TWITCH_USERNAME} since {start_time:%H:%M:%S}...", None
 
 
 def stop_listening():
@@ -302,6 +346,7 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 status = {"channel": TWITCH_USERNAME, "listening": read_chat,
                           "connected": connected, "count": len(chat_messages),
+                          "connection_error": connection_error,
                           "test_mode": USE_MOCK,   # page shows a "fake AI" banner when True
                           # live chat for the left panel while capturing (last 200 messages)
                           "messages": to_ai_lines(chat_messages[-200:]) if read_chat else []}
@@ -311,7 +356,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if self.path == "/start":
-            reply = {"status": start_listening()}
+            status, error = start_listening()
+            reply = {"status": status, "error": error}
         elif self.path == "/stop":
             status, cards, error = stop_listening()
             reply = {"status": status, "cards": cards, "error": error, "messages": last_round}

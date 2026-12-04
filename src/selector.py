@@ -4,7 +4,7 @@ Output format (from George's updated instruction file):
 """
 import os, re, json
 
-MODEL = "gemini-3.8-flash"   # change if Google renames it
+MODEL = "gemini-3.1-flash-lite"   # change if Google renames it
 
 # Load ../.env (KEY=value lines) without overriding real env vars
 _env = os.path.join(os.path.dirname(__file__), "..", ".env")
@@ -43,7 +43,11 @@ def validate(obj, chat):
         src = c.get("chat")
         if not isinstance(src, list):
             errs.append(f"card {i}: 'chat' must be a list"); continue
+        candidates = [text] + [m for m in src if isinstance(m, str)]
         for m in src:
+            if not isinstance(m, str):
+                errs.append(f"card {i}: cited chat must contain strings")
+                continue
             if m not in known:
                 errs.append(f"card {i}: cites a message not in the chat: {m[:40]!r}")
             elif BAD.search(m):

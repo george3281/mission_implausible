@@ -229,7 +229,11 @@
     count = 0; connected = false;
     setPhase("capturing");
     shownCount = -1; showChat([]);   // show "Waiting for the first message..."
-    try { await post("/start"); }
+    try {
+      const data = await post("/start");
+      document.getElementById("detail").textContent = data.status || "";
+      if (data.error) { showError(data.error); setPhase("error"); }
+    }
     catch (e) { showError(SERVER_DOWN); setPhase("error"); }
   }
 
@@ -326,6 +330,10 @@
       channel = "twitch.tv/" + s.channel;
       document.querySelectorAll(".chan").forEach((el) => (el.textContent = channel));
       document.getElementById("testBanner").style.display = s.test_mode ? "block" : "none";
+      if (s.connection_error) {
+        showError(s.connection_error);
+        if (phase === "capturing") setPhase("error");
+      }
       if (s.listening) {
         count = s.count; connected = s.connected;
         if (phase !== "capturing" && phase !== "thinking") setPhase("capturing");
